@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Unlimited Fashion - Telecaller</title>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 16px; background: #f4f6f8; color: #1f2937; }
+    .container { max-width: 480px; margin: 0 auto; }
+    .card { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 16px; }
+    h2 { margin-top: 0; font-size: 1.25rem; color: #b91c1c; }
+    .btn { display: block; width: 100%; padding: 14px; border: none; border-radius: 8px; font-size: 1rem; font-weight: 600; cursor: pointer; text-align: center; text-decoration: none; margin-bottom: 10px; }
+    .btn-call { background: #16a34a; color: #fff; font-size: 1.15rem; }
+    .btn-save { background: #b91c1c; color: #fff; margin-top: 12px; }
+    .btn-export { background: #1f2937; color: #fff; }
+    .btn-reset { background: #e5e7eb; color: #374151; font-size: 0.85rem; padding: 10px; }
+    .status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+    .status-btn { padding: 12px 8px; border: 2px solid #d1d5db; border-radius: 8px; background: #fff; font-weight: 600; cursor: pointer; }
+    .status-btn.active { border-color: #b91c1c; background: #fef2f2; color: #b91c1c; }
+    input[type="text"], input[type="file"] { width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 8px; margin-top: 6px; }
+    .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; font-size: 0.9rem; }
+    .stat-box { background: #f9fafb; padding: 10px; border-radius: 8px; border: 1px solid #e5e7eb; }
+    .customer-box { background: #fef2f2; border: 1px solid #fecaca; padding: 16px; border-radius: 8px; margin-bottom: 14px; }
+    .phone-display { font-size: 1.5rem; font-weight: 700; letter-spacing: 0.5px; margin: 4px 0; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+<div class="container">
+
+  <!-- Upload Section -->
+  <div id="uploadCard" class="card">
+    <h2>1. Upload Customer Excel</h2>
+    <p style="font-size:0.9rem; color:#4b5563;">Upload an <b>.xlsx</b> or <b>.csv</b> file. Make sure there is a column for phone numbers.</p>
+    <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" />
+  </div>
+
+  <!-- Calling Workspace -->
+  <div id="callCard" class="card hidden">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+      <span id="progressText" style="font-weight:600; color:#4b5563;">Call 1 of 0</span>
+      <span id="completedBadge" style="font-size:0.85rem; background:#dcfce7; color:#166534; padding:3px 8px; border-radius:12px;">0 Done</span>
+    </div>
+
+    <div class="customer-box">
+      <div id="custName" style="font-weight:600; font-size:1.1rem;">Customer Name</div>
+      <div id="custPhone" class="phone-display">+91 0000000000</div>
+      <div id="custExtra" style="font-size:0.85rem; color:#4b5563;"></div>
+    </div>
+
+    <a id="callLink" href="tel:" class="btn btn-call">📞 Call Customer</a>
+
+    <label style="font-weight:600; font-size:0.9rem;">Select Call Outcome:</label>
+    <div class="status-grid">
+      <button type="button" class="status-btn" onclick="selectStatus('Discussed', this)">Discussed</button>
+      <button type="button" class="status-btn" onclick="selectStatus('Not Connected', this)">Not Connected</button>
+      <button type="button" class="status-btn" onclick="selectStatus('Switched Off', this)">Switched Off</button>
+      <button type="button" class="status-btn" onclick="selectStatus('Not Answered', this)">Not Answered</button>
+    </div>
+
+    <input type="text" id="remarksInput" placeholder="Optional note (e.g. Interested in offer)..." />
+    <button type="button" class="btn btn-save" onclick="saveAndNext()">Save & Next Number →</button>
+  </div>
+
+  <!-- Report Section -->
+  <div id="reportCard" class="card hidden">
+    <h2>Live Call Summary</h2>
+    <div class="stats" id="statsGrid"></div>
+    <br />
+    <button type="button" class="btn btn-export" onclick="exportReport()">📥 Download Excel Report</button>
+    <button type="button" class="btn btn-reset" onclick="resetData()">Clear Data & Upload New File</button>
+  </div>
+
+</div>
+
+<script>
+  let records = [];
+  let currentIndex = 0;
+  let selectedStatus = "";
+  let phoneKey = "";
+  let nameKey = "";
+
+  // Load saved session if available
+  window.onload = () => {
+    const saved = localStorage.getItem("telecaller_data");
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      records = parsed.records;
+      currentIndex = parsed.currentIndex;
+      phoneKey = parsed.phoneKey;
+      nameKey = parsed.nameKey;
+      initWorkspace();
+    }
+  };
+
+  document.getElementById("fileInput").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const wb = XLSX.read(evt.target.result, { type: "binary" });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const rawData = XLSX.utils.sheet_to_json(sheet);
+      if (!rawData.length) return alert("Excel sheet is empty!");
+
+      const keys = Object.keys(rawData[0]);
+      phoneKey = keys.find(k => /phone|mobile|number|contact|cell/i.test(k)) || keys[0];
+      nameKey = keys.find(k => /name|customer/i.test(k)) || "";
+
+      records = rawData.map(row => ({
+        ...row,
+        Call_Status: row.Call_Status || "",
+        Remarks: row.Remarks || "",
+        Called_At: row.Called_At || ""
+      }));
+      currentIndex = 0;
+      saveState();
+      initWorkspace();
+    };
+    reader.readAsBinaryString(file);
+  });
+
+  function initWorkspace() {
+    document.getElementById("uploadCard").classList.add("hidden");
+    document.getElementById("callCard").classList.remove("hidden");
+    document.getElementById("reportCard").classList.remove("hidden");
+    renderCurrent();
+    renderStats();
+  }
+
+  function renderCurrent() {
+    const total = records.length;
+    const done = records.filter(r => r.Call_Status).length;
+    document.getElementById("completedBadge").innerText = `${done} / ${total} Done`;
+
+    if (currentIndex >= total) {
+      document.getElementById("progressText").innerText = "All Calls Completed!";
+      document.getElementById("custName").innerText = "Queue Finished";
+      document.getElementById("custPhone").innerText = "Great job!";
+      document.getElementById("custExtra").innerText = "Download your Excel report below.";
+      document.getElementById("callLink").classList.add("hidden");
+      return;
+    }
+
+    document.getElementById("callLink").classList.remove("hidden");
+    document.getElementById("progressText").innerText = `Call ${currentIndex + 1} of ${total}`;
+    const row = records[currentIndex];
+    const phone = String(row[phoneKey] || "").trim();
+    const name = nameKey ? row[nameKey] : `Customer #${currentIndex + 1}`;
+
+    document.getElementById("custName").innerText = name;
+    document.getElementById("custPhone").innerText = phone;
+    document.getElementById("callLink").href = `tel:${phone}`;
+
+    // Show any other columns as extra info
+    const extras = Object.entries(row)
+      .filter(([k]) => ![phoneKey, nameKey, "Call_Status", "Remarks", "Called_At"].includes(k))
+      .map(([k, v]) => `${k}: ${v}`)
+      .join(" | ");
+    document.getElementById("custExtra").innerText = extras;
+
+    // Reset selection
+    selectedStatus = "";
+    document.getElementById("remarksInput").value = "";
+    document.querySelectorAll(".status-btn").forEach(b => b.classList.remove("active"));
+  }
+
+  function selectStatus(status, btn) {
+    selectedStatus = status;
+    document.querySelectorAll(".status-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+  }
+
+  function saveAndNext() {
+    if (currentIndex >= records.length) return;
+    if (!selectedStatus) return alert("Please select a call status before saving.");
+
+    records[currentIndex].Call_Status = selectedStatus;
+    records[currentIndex].Remarks = document.getElementById("remarksInput").value.trim();
+    records[currentIndex].Called_At = new Date().toLocaleString();
+
+    currentIndex++;
+    saveState();
+    renderCurrent();
+    renderStats();
+  }
+
+  function renderStats() {
+    const counts = { "Discussed": 0, "Not Connected": 0, "Switched Off": 0, "Not Answered": 0 };
+    records.forEach(r => { if (counts[r.Call_Status] !== undefined) counts[r.Call_Status]++; });
+    const grid = document.getElementById("statsGrid");
+    grid.innerHTML = Object.entries(counts)
+      .map(([k, v]) => `<div class="stat-box"><b>${k}:</b> ${v}</div>`)
+      .join("");
+  }
+
+  function exportReport() {
+    const ws = XLSX.utils.json_to_sheet(records);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Call_Report");
+    XLSX.writeFile(wb, `Telecall_Report_${new Date().toISOString().slice(0,10)}.xlsx`);
+  }
+
+  function saveState() {
+    localStorage.setItem("telecaller_data", JSON.stringify({ records, currentIndex, phoneKey, nameKey }));
+  }
+
+  function resetData() {
+    if (confirm("Are you sure? Make sure you downloaded the report first.")) {
+      localStorage.removeItem("telecaller_data");
+      location.reload();
+    }
+  }
+</script>
+</body>
+</html>
